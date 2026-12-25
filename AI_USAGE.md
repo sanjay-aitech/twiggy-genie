@@ -2,3 +2,4 @@
 
 - Step 1: AI created the FastAPI database health endpoint, dependencies, environment example, Render configuration, and local setup instructions. The user should review and test the code before continuing.
 - Step 2: AI created the SQLAlchemy tables and repeatable JSON dataset seeder, then tested reruns and dataset IDs with SQLite; PostgreSQL still needs verification against a reachable instance.
+- Step 3: AI added password/token authentication, profile and eval-token APIs, allergen normalization, Supabase RLS setup, and cross-user tests; tests were run locally with SQLite.

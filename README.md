@@ -14,3 +14,13 @@ The Render Blueprint is in `render.yaml`. Set `DATABASE_URL` in the Render servi
 Create the tables with `python -m app.init_db`, then load or refresh the dataset with `python -m app.seed_data`. The seed script reads `data/restaurants.json` and `data/dishes.json`, preserves their IDs, and updates existing rows rather than adding duplicates when rerun.
 
 Run the seed tests with `python -m unittest discover -s tests`.
+
+## Accounts and profiles
+
+- `POST /api/auth/signup` and `POST /api/auth/login` accept an email and password and return a bearer token.
+- `GET /api/profile` and `PUT /api/profile` read or update the profile belonging to that token.
+- `POST /api/eval/token` accepts `diet`, `allergens`, `city`, and optional `budget`, creates a fresh user, and returns a bearer token.
+
+Passwords are stored as Argon2 hashes. Bearer tokens are random and only their SHA-256 hashes are stored. Allergen aliases are normalized to the dataset values; unknown allergens are rejected.
+
+On PostgreSQL, `python -m app.init_db` enables row-level security on every application table without forcing it for the backend table owner. Apply `supabase/migrations/20261225131500_enable_rls.sql` in the Supabase SQL Editor as well; it enables RLS and removes table grants from Supabase's `anon` and `authenticated` roles. Do not add public RLS policies for these tables.

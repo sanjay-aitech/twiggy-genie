@@ -6,10 +6,12 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api import router as api_router
 from app.database import get_engine
 
 logger = logging.getLogger(__name__)
 app = FastAPI(title="Twiggy Genie")
+app.include_router(api_router)
 
 
 @app.get("/health", response_model=None)
