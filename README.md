@@ -24,3 +24,9 @@ Run the seed tests with `python -m unittest discover -s tests`.
 Passwords are stored as Argon2 hashes. Bearer tokens are random and only their SHA-256 hashes are stored. Allergen aliases are normalized to the dataset values; unknown allergens are rejected.
 
 On PostgreSQL, `python -m app.init_db` enables row-level security on every application table without forcing it for the backend table owner. Apply `supabase/migrations/20261225131500_enable_rls.sql` in the Supabase SQL Editor as well; it enables RLS and removes table grants from Supabase's `anon` and `authenticated` roles. Do not add public RLS policies for these tables.
+
+## Guardrails
+
+`app.guardrails` contains side-effect-free checks for diets, allergens, restaurant opening hours, and budgets. Opening-hour checks require an explicit timezone-aware timestamp and evaluate it in Asia/Kolkata. `GuardrailViolation` exposes a machine-readable `code` and a user-facing message.
+
+Run all tests with `python -m unittest discover -s tests -v`.
