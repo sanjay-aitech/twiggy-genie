@@ -4,3 +4,4 @@
 - Step 2: AI created the SQLAlchemy tables and repeatable JSON dataset seeder, then tested reruns and dataset IDs with SQLite; PostgreSQL still needs verification against a reachable instance.
 - Step 3: AI added password/token authentication, profile and eval-token APIs, allergen normalization, Supabase RLS setup, and cross-user tests; tests were run locally with SQLite.
 - Step 4: AI added pure diet, allergen, opening-hours, and budget checks with structured errors and tests against real dataset records.
+- Step 5: AI added guarded restaurant search and menu APIs with city, cuisine, diet, allergen, price, rating and ETA filters; tests verify R001 menu, safety restrictions, closed restaurants and travel ETA.

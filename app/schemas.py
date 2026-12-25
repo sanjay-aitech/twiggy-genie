@@ -74,3 +74,43 @@ class ProfileResponse(BaseModel):
     allergens: list[str]
     city: str | None
     budget: int | None
+
+
+class RestaurantSearchResponse(BaseModel):
+    id: str
+    name: str
+    city: str
+    cuisine: str
+    rating: float
+    open_hours: str
+    is_open: bool
+    can_order: bool
+    eta_minutes: int
+    price_band: int
+    lowest_safe_price: int | None = None
+
+
+class MenuDishResponse(BaseModel):
+    id: str
+    name: str
+    veg_type: str
+    jain_friendly: bool
+    spice_level: int
+    allergens: list[str]
+    price: int
+    prep_minutes: int
+    rating: float
+    eta_minutes: int
+
+
+class MenuResponse(BaseModel):
+    restaurant_id: str
+    name: str
+    city: str
+    cuisine: str
+    rating: float
+    open_hours: str
+    is_open: bool
+    can_order: bool
+    distance_km: float
+    dishes: list[MenuDishResponse]
