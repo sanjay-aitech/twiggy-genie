@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.agent_api import router as agent_router
 from app.api import router as api_router
 from app.database import get_engine
 from app.mcp_server import mcp, mcp_asgi_app
@@ -23,6 +24,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
 app.include_router(api_router)
+app.include_router(agent_router)
 
 
 @app.get("/health", response_model=None)

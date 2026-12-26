@@ -3,9 +3,10 @@
 ## Run the API locally
 
 1. Copy `.env.example` to `.env` and set `DATABASE_URL` to a reachable PostgreSQL database.
-2. Install dependencies with `pip install -r requirements.txt`.
-3. Start the server with `uvicorn app.main:app --reload`.
-4. Open `http://127.0.0.1:8000/health`. It returns `{"status":"ok","database":"ok"}` when the database query succeeds.
+2. For Genie chat, set `GOOGLE_API_KEY`; `GEMINI_MODEL` defaults to `gemini-2.5-flash`. Optionally set `TWIGGY_MCP_URL` if the MCP endpoint is not at `http://127.0.0.1:<PORT>/mcp`.
+3. Install dependencies with `pip install -r requirements.txt`.
+4. Start the server with `uvicorn app.main:app --reload`.
+5. Open `http://127.0.0.1:8000/health`. It returns `{"status":"ok","database":"ok"}` when the database query succeeds.
 
 The Render Blueprint is in `render.yaml`. Set `DATABASE_URL` in the Render service environment before deploying.
 
@@ -43,6 +44,14 @@ Order totals include item prices only; no delivery fee is added. Cart allergies 
 ## MCP server
 
 The official Python MCP SDK serves Streamable HTTP at `/mcp` in the same FastAPI app. It exposes exactly `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. Every request requires the same bearer token returned by `/api/auth/login` or `/api/eval/token`; MCP has no profile or address editing tools.
+
+## Genie chat agent
+
+`POST /api/chat/stream` accepts the authenticated user's bearer token and a JSON body such as `{"message":"Find a vegetarian dosa under ₹300"}`. An optional `chat_id` continues a conversation. The response is Server-Sent Events: `chat` provides the generated ID, `message` streams assistant text, `tool_call` and `tool_result` show tool activity, and `preview` contains the exact structured preview to show before asking for approval. Use `fetch` with a streaming reader because this endpoint accepts a POST body and bearer header.
+
+Genie connects to this app's `/mcp` endpoint through `langchain-mcp-adapters`, forwarding the same user's bearer token. Its LangGraph checkpointer and pending approval state are in process memory and are scoped by user plus chat ID; they are cleared if the service process restarts. The model receives every MCP tool except `place_order`. Application code invokes that withheld tool only after a later explicit `yes` to a preview; totals above ₹2,000 require another separate `yes`. The existing eight MCP tool names are unchanged. `add_to_cart` accepts `action` values `add`, `set_quantity`, or `remove` so chat edits do not add more MCP tools.
+
+Chat allergy and budget restrictions are extracted conservatively from each user's messages and added to catalogue and cart tool calls. They accumulate for the chat and cart; profile restrictions remain enforced by the service layer. Set `GOOGLE_API_KEY` and `GEMINI_MODEL` in Render's environment to enable Genie there.
 
 Create a test token with:
 

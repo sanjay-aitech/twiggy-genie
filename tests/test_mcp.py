@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from datetime import datetime, timezone
 from typing import Any
 from unittest.mock import patch
 
@@ -115,10 +116,19 @@ class McpServerTests(unittest.TestCase):
             self.assertIsNotNone(tool.outputSchema)
         self.assertIn("place_order", tools)
         self.assertIn("confirmation_id", tools["place_order"].inputSchema["properties"])
+        self.assertIn(
+            "action", tools["add_to_cart"].inputSchema["properties"]
+        )
+        self.assertEqual(
+            tools["add_to_cart"].inputSchema["properties"]["action"]["enum"],
+            ["add", "set_quantity", "remove"],
+        )
         self.assertNotIn("update_profile", tools)
         self.assertNotIn("change_address", tools)
 
     def test_valid_token_lists_tools_and_calls_service_backed_search(self) -> None:
+        fixed_time = datetime(2026, 12, 26, 6, 0, tzinfo=timezone.utc)
+
         async def call_mcp():
             async with app.router.lifespan_context(app):
                 async with streamablehttp_client(
@@ -142,9 +152,28 @@ class McpServerTests(unittest.TestCase):
                             "search_restaurants",
                             {"cuisine": "South Indian", "veg": True, "max_price": 500},
                         )
-                        return tool_list, result
+                        added = await client.call_tool(
+                            "add_to_cart",
+                            {"dish_id": "D0001", "allergens": ["soy"]},
+                        )
+                        updated = await client.call_tool(
+                            "add_to_cart",
+                            {
+                                "dish_id": "D0001",
+                                "action": "set_quantity",
+                                "quantity": 2,
+                                "requested_budget": 900,
+                            },
+                        )
+                        removed = await client.call_tool(
+                            "add_to_cart",
+                            {"dish_id": "D0001", "action": "remove"},
+                        )
+                        return tool_list, result, added, updated, removed
 
-        tool_list, result = asyncio.run(call_mcp())
+        with patch("app.commerce.datetime") as mocked_datetime:
+            mocked_datetime.now.return_value = fixed_time
+            tool_list, result, added, updated, removed = asyncio.run(call_mcp())
         self.assertEqual({tool.name for tool in tool_list.tools}, EXPECTED_TOOLS)
         self.assertFalse(result.isError)
         output = result.structuredContent
@@ -155,6 +184,19 @@ class McpServerTests(unittest.TestCase):
         self.assertTrue(all(restaurant["cuisine"] == "South Indian" for restaurant in output))
         self.assertTrue(all(restaurant["can_order"] for restaurant in output))
         self.assertTrue(all("description" not in restaurant for restaurant in output))
+        self.assertFalse(added.isError, added.content)
+        self.assertFalse(updated.isError, updated.content)
+        self.assertFalse(removed.isError, removed.content)
+        updated_output = updated.structuredContent
+        removed_output = removed.structuredContent
+        if "result" in updated_output:
+            updated_output = updated_output["result"]
+        if "result" in removed_output:
+            removed_output = removed_output["result"]
+        self.assertEqual(updated_output["items"][0]["quantity"], 2)
+        self.assertEqual(updated_output["additional_allergens"], ["soy"])
+        self.assertEqual(removed_output["items"], [])
+        self.assertEqual(removed_output["additional_allergens"], ["soy"])
 
 
 if __name__ == "__main__":

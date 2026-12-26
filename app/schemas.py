@@ -179,3 +179,16 @@ class OrderResponse(BaseModel):
     address: str | None
     eta_minutes: int | None
     created_at: datetime
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    chat_id: str | None = Field(default=None, min_length=1, max_length=100)
+
+    @field_validator("message")
+    @classmethod
+    def normalize_chat_message(cls, value: str) -> str:
+        message = value.strip()
+        if not message:
+            raise ValueError("Message must not be blank")
+        return message

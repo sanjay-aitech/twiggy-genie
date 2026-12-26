@@ -171,6 +171,91 @@ class CommerceTests(unittest.TestCase):
                 commerce.add_to_cart(session, self.user_id, second_dish, now=NOW)
             self.assertEqual(conflict.exception.code, "CART_RESTAURANT_CONFLICT")
 
+    def test_chat_cart_edits_change_quantities_and_invalidate_previews(self) -> None:
+        with Session(self.engine) as session:
+            commerce.add_to_cart(
+                session,
+                self.user_id,
+                "D0001",
+                requested_budget=900,
+                now=NOW,
+            )
+            preview = commerce.preview_order(session, self.user_id, now=NOW)
+
+            updated = commerce.update_cart_item(
+                session,
+                self.user_id,
+                "D0001",
+                quantity=2,
+                allergens=["soy"],
+                requested_budget=850,
+                now=NOW,
+            )
+            self.assertEqual(updated["items"][0]["quantity"], 2)
+            self.assertEqual(updated["total"], 686)
+            self.assertEqual(updated["additional_allergens"], ["soy"])
+            self.assertEqual(updated["requested_budget"], 850)
+            with self.assertRaises(CommerceError) as invalidated:
+                commerce.place_order(
+                    session,
+                    self.user_id,
+                    str(preview["confirmation_id"]),
+                    now=NOW,
+                )
+            self.assertEqual(invalidated.exception.code, "CONFIRMATION_USED")
+
+            removed = commerce.remove_from_cart(
+                session,
+                self.user_id,
+                "D0001",
+                allergens=["peanuts"],
+                requested_budget=800,
+                now=NOW,
+            )
+            self.assertEqual(removed["items"], [])
+            self.assertEqual(removed["total"], 0)
+            self.assertEqual(set(removed["additional_allergens"]), {"soy", "peanut"})
+            self.assertEqual(removed["requested_budget"], 800)
+
+    def test_chat_cart_quantity_update_respects_hard_budget_without_partial_change(self) -> None:
+        with Session(self.engine) as session:
+            commerce.add_to_cart(
+                session,
+                self.user_id,
+                "D0001",
+                requested_budget=400,
+                now=NOW,
+            )
+            with self.assertRaises(CommerceError) as over_budget:
+                commerce.update_cart_item(
+                    session,
+                    self.user_id,
+                    "D0001",
+                    quantity=2,
+                    now=NOW,
+                )
+            self.assertEqual(over_budget.exception.code, "BUDGET_EXCEEDED")
+
+            cart = commerce.view_cart(session, self.user_id, now=NOW)
+            self.assertEqual(cart["items"][0]["quantity"], 1)
+            self.assertEqual(cart["total"], 343)
+
+    def test_removing_items_can_clear_cart_after_adding_a_restriction(self) -> None:
+        with Session(self.engine) as session:
+            dish_id = self._dish_with_allergen("peanut")
+            commerce.add_to_cart(session, self.user_id, dish_id, now=NOW)
+
+            removed = commerce.remove_from_cart(
+                session,
+                self.user_id,
+                dish_id,
+                allergens=["peanuts"],
+                now=NOW,
+            )
+
+            self.assertEqual(removed["items"], [])
+            self.assertIn("peanut", removed["additional_allergens"])
+
     def test_closed_restaurant_is_rejected_at_add_preview_and_place(self) -> None:
         with Session(self.engine) as session:
             closed_row = session.execute(

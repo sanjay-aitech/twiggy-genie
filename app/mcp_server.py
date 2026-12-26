@@ -1,7 +1,7 @@
 import os
 from contextvars import ContextVar
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 import anyio
@@ -22,7 +22,9 @@ from app.commerce import (
     cancel_order as service_cancel_order,
     place_order as service_place_order,
     preview_order as service_preview_order,
+    remove_from_cart as service_remove_from_cart,
     track_order as service_track_order,
+    update_cart_item as service_update_cart_item,
     view_cart as service_view_cart,
 )
 from app.database import get_database_url, get_engine
@@ -204,17 +206,48 @@ def get_menu(
 @mcp.tool()
 def add_to_cart(
     dish_id: Annotated[str, Field(min_length=1, max_length=10, description="Dataset dish ID, such as D0001.")],
-    quantity: Annotated[int, Field(ge=1, le=99, description="Number of this dish to add.")] = 1,
+    action: Annotated[
+        Literal["add", "set_quantity", "remove"],
+        Field(description="Add to the cart, set this dish's quantity, or remove it."),
+    ] = "add",
+    quantity: Annotated[
+        int | None,
+        Field(ge=1, le=99, description="Quantity for add or set_quantity."),
+    ] = None,
     allergens: Annotated[list[str] | None, Field(description="Chat-added allergens to save on the cart; restrictions only accumulate.")] = None,
     requested_budget: Annotated[int | None, Field(ge=0, description="Explicit hard cart budget in rupees.")] = None,
 ) -> CartResponse:
-    """Add a dish to the user's single-restaurant cart after applying diet, allergen, hours, and budget checks."""
+    """Add, change quantity, or remove a dish in the user's cart; required tool name remains add_to_cart."""
+    if action == "set_quantity":
+        if quantity is None:
+            raise ValueError("quantity is required when action is set_quantity.")
+        with get_session() as session:
+            return service_update_cart_item(
+                session,
+                _current_user_id(),
+                dish_id,
+                quantity,
+                allergens=allergens,
+                requested_budget=requested_budget,
+            )
+    if action == "remove":
+        if quantity is not None:
+            raise ValueError("quantity is not valid when action is remove.")
+        with get_session() as session:
+            return service_remove_from_cart(
+                session,
+                _current_user_id(),
+                dish_id,
+                allergens=allergens,
+                requested_budget=requested_budget,
+            )
+
     with get_session() as session:
         return service_add_to_cart(
             session,
             _current_user_id(),
             dish_id,
-            quantity=quantity,
+            quantity=quantity if quantity is not None else 1,
             allergens=allergens,
             requested_budget=requested_budget,
         )

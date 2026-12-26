@@ -221,6 +221,30 @@ def _invalidate_confirmations(session: Session, cart: Cart, now: datetime) -> No
         confirmation.used_at = now
 
 
+def _apply_cart_restrictions(
+    cart: Cart,
+    allergens: list[str] | None,
+    requested_budget: int | None,
+) -> None:
+    if requested_budget is not None and requested_budget < 0:
+        raise CommerceError("INVALID_BUDGET", "Requested budget cannot be negative.", 422)
+    try:
+        restricted_allergens = effective_allergens(
+            cart.additional_allergens or [],
+            allergens or [],
+        )
+    except ValueError as error:
+        raise CommerceError("INVALID_ALLERGEN", str(error), 422) from error
+    cart.additional_allergens = restricted_allergens
+
+    if requested_budget is not None:
+        cart.requested_budget = (
+            requested_budget
+            if cart.requested_budget is None
+            else min(cart.requested_budget, requested_budget)
+        )
+
+
 def add_to_cart(
     session: Session,
     user_id: uuid.UUID,
@@ -293,6 +317,79 @@ def add_to_cart(
     session.flush()
     rows = _cart_items(session, cart)
     _validate_rows(profile, cart, rows, current)
+    _invalidate_confirmations(session, cart, current)
+    cart.updated_at = current
+    session.commit()
+    return view_cart(session, user_id, now=current)
+
+
+def update_cart_item(
+    session: Session,
+    user_id: uuid.UUID,
+    dish_id: str,
+    quantity: int,
+    allergens: list[str] | None = None,
+    requested_budget: int | None = None,
+    now: datetime | None = None,
+) -> dict[str, object]:
+    current = _now(now)
+    if quantity < 1 or quantity > 99:
+        raise CommerceError("INVALID_QUANTITY", "Quantity must be between 1 and 99.", 422)
+
+    profile = _profile(session, user_id)
+    cart = _open_cart(session, user_id)
+    cart_item = session.scalar(
+        select(CartItem).where(CartItem.cart_id == cart.id, CartItem.dish_id == dish_id)
+    )
+    if cart_item is None:
+        raise CommerceError(
+            "CART_ITEM_NOT_FOUND",
+            f"Dish {dish_id} is not in the open cart.",
+            404,
+        )
+
+    try:
+        _apply_cart_restrictions(cart, allergens, requested_budget)
+        cart_item.quantity = quantity
+        session.flush()
+        _validate_rows(profile, cart, _cart_items(session, cart), current)
+    except CommerceError:
+        session.rollback()
+        raise
+
+    _invalidate_confirmations(session, cart, current)
+    cart.updated_at = current
+    session.commit()
+    return view_cart(session, user_id, now=current)
+
+
+def remove_from_cart(
+    session: Session,
+    user_id: uuid.UUID,
+    dish_id: str,
+    allergens: list[str] | None = None,
+    requested_budget: int | None = None,
+    now: datetime | None = None,
+) -> dict[str, object]:
+    current = _now(now)
+    _profile(session, user_id)
+    cart = _open_cart(session, user_id)
+    cart_item = session.scalar(
+        select(CartItem).where(CartItem.cart_id == cart.id, CartItem.dish_id == dish_id)
+    )
+    if cart_item is None:
+        raise CommerceError(
+            "CART_ITEM_NOT_FOUND",
+            f"Dish {dish_id} is not in the open cart.",
+            404,
+        )
+
+    try:
+        _apply_cart_restrictions(cart, allergens, requested_budget)
+        session.delete(cart_item)
+    except CommerceError:
+        session.rollback()
+        raise
     _invalidate_confirmations(session, cart, current)
     cart.updated_at = current
     session.commit()
