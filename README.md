@@ -15,6 +15,8 @@ Create the tables with `python -m app.init_db`, then load or refresh the dataset
 
 Run the seed tests with `python -m unittest discover -s tests`.
 
+For an existing database, apply `supabase/migrations/20261226110000_add_cart_restrictions_and_order_snapshots.sql` in the Supabase SQL Editor before deploying Step 6. This migration only adds nullable/defaulted columns and does not drop or reset data.
+
 ## Accounts and profiles
 
 - `POST /api/auth/signup` and `POST /api/auth/login` accept an email and password and return a bearer token.
@@ -28,5 +30,14 @@ On PostgreSQL, `python -m app.init_db` enables row-level security on every appli
 ## Guardrails
 
 `app.guardrails` contains side-effect-free checks for diets, allergens, restaurant opening hours, and budgets. Opening-hour checks require an explicit timezone-aware timestamp and evaluate it in Asia/Kolkata. `GuardrailViolation` exposes a machine-readable `code` and a user-facing message.
+
+## Cart and orders
+
+- `POST /api/cart/items` adds a dish; `GET /api/cart` views the authenticated user's open cart.
+- `POST /api/orders/preview` returns the itemized cart, delivery address, ETA, total, and a five-minute confirmation ID.
+- `POST /api/orders` places the order using `{"confirmation_id": "...", "extra_approved": false}`. Totals above ₹2,000 require `extra_approved: true` as a separate approval.
+- `GET /api/orders/{order_id}` tracks an owned order; `POST /api/orders/{order_id}/cancel` cancels before `OUT_FOR_DELIVERY`; `POST /api/orders/{order_id}/advance` advances the status simulator one step.
+
+Order totals include item prices only; no delivery fee is added. Cart allergies and an explicit budget are retained as restrictions on the cart, and changing the cart invalidates outstanding confirmations.
 
 Run all tests with `python -m unittest discover -s tests -v`.

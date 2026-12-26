@@ -105,6 +105,10 @@ class Cart(Base):
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="OPEN")
+    additional_allergens: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    requested_budget: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -170,6 +174,8 @@ class Order(Base):
     )
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="PLACED", index=True)
     total: Mapped[int] = mapped_column(Integer, nullable=False)
+    delivery_address: Mapped[str | None] = mapped_column(Text)
+    eta_minutes: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

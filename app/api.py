@@ -8,24 +8,31 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.database import get_database_url, get_engine
-from app.models import Dish, Profile, Restaurant, Token, User
-from app.schemas import (
-    Credentials,
-    EvalTokenRequest,
-    MenuDishResponse,
-    MenuResponse,
-    ProfileResponse,
-    ProfileUpdate,
-    RestaurantSearchResponse,
-    TokenResponse,
-)
+import app.commerce as commerce_service
+from app.commerce import CommerceError
 from app.catalog import (
     effective_allergens,
     effective_diet,
     eta_minutes,
     restaurant_is_open,
     straight_line_distance_km,
+)
+from app.database import get_database_url, get_engine
+from app.models import Dish, Profile, Restaurant, Token, User
+from app.schemas import (
+    AddCartItemRequest,
+    CartResponse,
+    Credentials,
+    EvalTokenRequest,
+    MenuDishResponse,
+    MenuResponse,
+    OrderResponse,
+    PlaceOrderRequest,
+    ProfileResponse,
+    ProfileUpdate,
+    PreviewOrderResponse,
+    RestaurantSearchResponse,
+    TokenResponse,
 )
 from app.guardrails import check_allergens, check_diet
 from app.security import create_access_token, hash_access_token, hash_password, verify_password
@@ -449,3 +456,118 @@ def get_menu(
         distance_km=round(distance_km, 3),
         dishes=safe_dishes,
     )
+
+
+def _commerce_http_error(error: CommerceError) -> HTTPException:
+    return HTTPException(
+        status_code=error.status_code,
+        detail=f"{error.code}: {error.message}",
+    )
+
+
+@router.post("/cart/items", response_model=CartResponse)
+def add_cart_item(
+    payload: AddCartItemRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> CartResponse:
+    try:
+        return CartResponse.model_validate(
+            commerce_service.add_to_cart(
+                session,
+                current_user.id,
+                payload.dish_id,
+                payload.quantity,
+                payload.allergens,
+                payload.requested_budget,
+            )
+        )
+    except CommerceError as error:
+        raise _commerce_http_error(error) from error
+
+
+@router.get("/cart", response_model=CartResponse)
+def read_cart(
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> CartResponse:
+    try:
+        return CartResponse.model_validate(
+            commerce_service.view_cart(session, current_user.id)
+        )
+    except CommerceError as error:
+        raise _commerce_http_error(error) from error
+
+
+@router.post("/orders/preview", response_model=PreviewOrderResponse)
+def preview_cart_order(
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> PreviewOrderResponse:
+    try:
+        return PreviewOrderResponse.model_validate(
+            commerce_service.preview_order(session, current_user.id)
+        )
+    except CommerceError as error:
+        raise _commerce_http_error(error) from error
+
+
+@router.post("/orders", response_model=OrderResponse)
+def create_order(
+    payload: PlaceOrderRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> OrderResponse:
+    try:
+        return OrderResponse.model_validate(
+            commerce_service.place_order(
+                session,
+                current_user.id,
+                payload.confirmation_id,
+                payload.extra_approved,
+            )
+        )
+    except CommerceError as error:
+        raise _commerce_http_error(error) from error
+
+
+@router.get("/orders/{order_id}", response_model=OrderResponse)
+def read_order(
+    order_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> OrderResponse:
+    try:
+        return OrderResponse.model_validate(
+            commerce_service.track_order(session, current_user.id, order_id)
+        )
+    except CommerceError as error:
+        raise _commerce_http_error(error) from error
+
+
+@router.post("/orders/{order_id}/cancel", response_model=OrderResponse)
+def cancel_existing_order(
+    order_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> OrderResponse:
+    try:
+        return OrderResponse.model_validate(
+            commerce_service.cancel_order(session, current_user.id, order_id)
+        )
+    except CommerceError as error:
+        raise _commerce_http_error(error) from error
+
+
+@router.post("/orders/{order_id}/advance", response_model=OrderResponse)
+def advance_existing_order(
+    order_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_db)],
+) -> OrderResponse:
+    try:
+        return OrderResponse.model_validate(
+            commerce_service.advance_order(session, current_user.id, order_id)
+        )
+    except CommerceError as error:
+        raise _commerce_http_error(error) from error

@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
@@ -114,3 +115,67 @@ class MenuResponse(BaseModel):
     can_order: bool
     distance_km: float
     dishes: list[MenuDishResponse]
+
+
+class AddCartItemRequest(BaseModel):
+    dish_id: str = Field(min_length=1, max_length=10)
+    quantity: int = Field(default=1, ge=1, le=99)
+    allergens: list[str] = Field(default_factory=list)
+    requested_budget: int | None = Field(default=None, ge=0)
+
+    @field_validator("allergens")
+    @classmethod
+    def normalize_request_allergens(cls, values: list[str]) -> list[str]:
+        return normalize_allergens(values)
+
+
+class CartItemResponse(BaseModel):
+    dish_id: str
+    restaurant_id: str
+    restaurant_name: str
+    name: str
+    quantity: int
+    unit_price: int
+    line_total: int
+    veg_type: str
+    allergens: list[str]
+    prep_minutes: int
+    eta_minutes: int
+
+
+class CartResponse(BaseModel):
+    cart_id: str
+    status: str
+    restaurant_id: str | None
+    restaurant_name: str | None
+    items: list[CartItemResponse]
+    total: int
+    additional_allergens: list[str]
+    requested_budget: int | None
+    profile_budget_warning: str | None = None
+
+
+class PreviewOrderResponse(CartResponse):
+    address: str
+    eta_minutes: int
+    requires_extra_confirmation: bool
+    confirmation_id: str
+    confirmation_expires_at: datetime
+
+
+class PlaceOrderRequest(BaseModel):
+    confirmation_id: str = Field(min_length=1, max_length=36)
+    extra_approved: bool = False
+
+
+class OrderResponse(BaseModel):
+    order_id: str
+    status: str
+    total: int
+    cart_id: str
+    restaurant_id: str
+    restaurant_name: str
+    items: list[CartItemResponse]
+    address: str | None
+    eta_minutes: int | None
+    created_at: datetime
