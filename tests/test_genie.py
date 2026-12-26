@@ -8,6 +8,8 @@ import httpx
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import StructuredTool
+from langchain_mcp_adapters.tools import _convert_call_tool_result
+from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -243,6 +245,167 @@ class GenieAgentTests(unittest.TestCase):
 
         asyncio.run(run_test())
 
+    def test_real_mcp_preview_artifact_is_saved_and_yes_places_order(self) -> None:
+        async def run_test() -> None:
+            calls: list[dict[str, Any]] = []
+            total = 500
+            model = FakeToolModel(
+                responses=[
+                    tool_call("preview_order", {}, "preview-call"),
+                    AIMessage(content="Review this preview and reply yes."),
+                ]
+            )
+            tools = fake_tools(calls, total)
+
+            async def real_format_preview() -> tuple[Any, Any]:
+                calls.append({"tool": "preview_order"})
+                result = CallToolResult(
+                    content=[
+                        TextContent(type="text", text="Preview generated.")
+                    ],
+                    structuredContent={
+                        "result": {
+                            "confirmation_id": "real-mcp-confirmation",
+                            "total": total,
+                            "requires_extra_confirmation": False,
+                            "items": [{"name": "Dosa", "quantity": 1}],
+                            "address": "Home",
+                            "eta_minutes": 20,
+                        }
+                    },
+                    isError=False,
+                )
+                return _convert_call_tool_result(result)
+
+            async def real_format_place_order(
+                confirmation_id: str,
+                extra_approved: bool = False,
+            ) -> tuple[Any, Any]:
+                calls.append(
+                    {
+                        "tool": "place_order",
+                        "confirmation_id": confirmation_id,
+                        "extra_approved": extra_approved,
+                    }
+                )
+                result = CallToolResult(
+                    content=[TextContent(type="text", text="Order placed.")],
+                    structuredContent={
+                        "result": {
+                            "order_id": "real-mcp-order",
+                            "status": "PLACED",
+                        }
+                    },
+                    isError=False,
+                )
+                return _convert_call_tool_result(result)
+
+            tools[1] = StructuredTool(
+                name="preview_order",
+                description="Preview the authenticated user's cart.",
+                args_schema=EmptyArgs,
+                coroutine=real_format_preview,
+                response_format="content_and_artifact",
+            )
+            tools[2] = StructuredTool(
+                name="place_order",
+                description="Place a confirmed order.",
+                args_schema=PlaceOrderArgs,
+                coroutine=real_format_place_order,
+                response_format="content_and_artifact",
+            )
+
+            def create_client(token: str, interceptors: list[Any]) -> FakeMcpClient:
+                self.assertEqual(token, "user-token")
+                self.assertEqual(len(interceptors), 1)
+                return FakeMcpClient(tools)
+
+            agent = genie_module.GenieAgent(
+                client_factory=create_client,
+                model_factory=lambda: model,
+            )
+            user_id = uuid4()
+            chat_id = "real-mcp-chat"
+            preview_events = await collect(
+                agent.stream(user_id, chat_id, "Order a dosa", "user-token")
+            )
+
+            self.assertIn("event: preview", preview_events)
+            pending = agent.pending[(user_id, chat_id)]
+            self.assertEqual(
+                pending.confirmation_id,
+                "real-mcp-confirmation",
+            )
+            self.assertNotIn("place_order", model.bound_tool_names)
+            self.assertEqual([call["tool"] for call in calls], ["preview_order"])
+
+            confirmation = await collect(
+                agent.stream(user_id, chat_id, "yes", "user-token")
+            )
+            self.assertIn("event: order_placed", confirmation)
+            self.assertIn("Order ID: real-mcp-order", confirmation)
+            self.assertIn("Status: PLACED", confirmation)
+            self.assertEqual(
+                calls[-1],
+                {
+                    "tool": "place_order",
+                    "confirmation_id": "real-mcp-confirmation",
+                    "extra_approved": False,
+                },
+            )
+
+        asyncio.run(run_test())
+
+    def test_unverifiable_order_result_returns_clear_error(self) -> None:
+        async def run_test() -> None:
+            calls: list[dict[str, Any]] = []
+            model = FakeToolModel(
+                responses=[
+                    tool_call("preview_order", {}, "preview-call"),
+                    AIMessage(content="Review this preview and reply yes."),
+                ]
+            )
+            tools = fake_tools(calls, total=500)
+
+            async def invalid_place_order(
+                confirmation_id: str,
+                extra_approved: bool = False,
+            ) -> dict[str, Any]:
+                calls.append(
+                    {
+                        "tool": "place_order",
+                        "confirmation_id": confirmation_id,
+                        "extra_approved": extra_approved,
+                    }
+                )
+                return {"message": "Unexpected response"}
+
+            tools[2] = StructuredTool(
+                name="place_order",
+                description="Place a confirmed order.",
+                args_schema=PlaceOrderArgs,
+                coroutine=invalid_place_order,
+            )
+
+            def create_client(token: str, interceptors: list[Any]) -> FakeMcpClient:
+                return FakeMcpClient(tools)
+
+            agent = genie_module.GenieAgent(
+                client_factory=create_client,
+                model_factory=lambda: model,
+            )
+            user_id = uuid4()
+            chat_id = "invalid-order-response"
+            await collect(agent.stream(user_id, chat_id, "Order a dosa", "user-token"))
+            result = await collect(agent.stream(user_id, chat_id, "yes", "user-token"))
+
+            self.assertIn("event: error", result)
+            self.assertIn("order response could not be verified", result)
+            self.assertNotIn("event: order_placed", result)
+            self.assertEqual(calls[-1]["tool"], "place_order")
+
+        asyncio.run(run_test())
+
     def test_agent_remembers_cart_items_for_follow_up_quantity_edits(self) -> None:
         async def run_test() -> None:
             calls: list[dict[str, Any]] = []
@@ -396,7 +559,11 @@ class ChatApiTests(unittest.TestCase):
         app.dependency_overrides.clear()
         self.engine.dispose()
 
-    def _request(self, token: str | None) -> httpx.Response:
+    def _request(
+        self,
+        token: str | None,
+        chat_id: str | None = None,
+    ) -> httpx.Response:
         async def send_request() -> httpx.Response:
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(
@@ -407,7 +574,7 @@ class ChatApiTests(unittest.TestCase):
                 return await client.post(
                     "/api/chat/stream",
                     headers=headers,
-                    json={"message": "Find a dosa"},
+                    json={"message": "Find a dosa", "chat_id": chat_id},
                 )
 
         return asyncio.run(send_request())
@@ -456,6 +623,23 @@ class ChatApiTests(unittest.TestCase):
         self.assertEqual(response.headers["content-type"], "text/event-stream; charset=utf-8")
         self.assertIn("event: chat", response.text)
         self.assertIn("Which dosa?", response.text)
+
+    def test_chat_endpoint_preserves_the_browser_chat_id(self) -> None:
+        async def fake_stream(
+            user_id: Any,
+            chat_id: str,
+            message: str,
+            access_token: str,
+        ):
+            self.assertEqual(chat_id, "same-browser-chat")
+            self.assertEqual(message, "Find a dosa")
+            yield f'event: chat\ndata: {{"chat_id":"{chat_id}"}}\n\n'
+
+        with patch.object(genie_module.genie_agent, "stream", fake_stream):
+            response = self._request(self.token, "same-browser-chat")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('"chat_id":"same-browser-chat"', response.text)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -113,15 +113,34 @@ def _text_content(chunk: Any) -> str:
 
 
 def _tool_result_value(output: Any) -> Any:
+    def structured_content(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            return value.get("structured_content", value.get("structuredContent"))
+        return getattr(
+            value,
+            "structured_content",
+            getattr(value, "structuredContent", None),
+        )
+
+    def unwrap_result(value: Any) -> Any:
+        if isinstance(value, Mapping) and isinstance(value.get("result"), (dict, list)):
+            return value["result"]
+        return value
+
     if isinstance(output, tuple) and len(output) == 2:
-        artifact = output[1]
-        structured_content = getattr(artifact, "structured_content", None)
-        if structured_content is not None:
-            return structured_content
+        structured = structured_content(output[1])
+        if structured is not None:
+            return unwrap_result(structured)
         output = output[0]
-    structured_content = getattr(output, "structured_content", None)
-    if structured_content is not None:
-        return structured_content
+    artifact = getattr(output, "artifact", None)
+    structured = structured_content(artifact)
+    if structured is not None:
+        return unwrap_result(structured)
+    structured = structured_content(output)
+    if structured is not None:
+        return unwrap_result(structured)
+    if isinstance(output, ToolMessage):
+        output = output.content
     if isinstance(output, list):
         text_parts = [
             part.get("text", "")
@@ -132,23 +151,18 @@ def _tool_result_value(output: Any) -> Any:
             output = "\n".join(text_parts)
     if isinstance(output, str):
         try:
-            return json.loads(output)
+            return unwrap_result(json.loads(output))
         except json.JSONDecodeError:
             return output
+    if isinstance(output, Mapping):
+        return unwrap_result(output)
     if hasattr(output, "content"):
-        content = output.content
-        if isinstance(content, str):
-            try:
-                return json.loads(content)
-            except json.JSONDecodeError:
-                return content
+        return _tool_result_value(output.content)
     return output
 
 
 def _preview_fields(output: Any) -> dict[str, Any] | None:
     value = _tool_result_value(output)
-    if isinstance(value, dict) and isinstance(value.get("result"), dict):
-        value = value["result"]
     if not isinstance(value, dict):
         return None
     confirmation_id = value.get("confirmation_id")
@@ -416,8 +430,13 @@ class GenieAgent:
 
                     order = await order_tool.ainvoke(
                         {
-                            "confirmation_id": pending.confirmation_id,
-                            "extra_approved": pending.stage == "second_approval",
+                            "name": order_tool.name,
+                            "args": {
+                                "confirmation_id": pending.confirmation_id,
+                                "extra_approved": pending.stage == "second_approval",
+                            },
+                            "id": str(uuid4()),
+                            "type": "tool_call",
                         }
                     )
                     order_error = _tool_error_message(order)
@@ -431,8 +450,25 @@ class GenieAgent:
                         yield _sse("error", {"message": answer})
                         yield _sse("done", {})
                         return
-                    answer = f"Order placed: {json.dumps(_tool_result_value(order), ensure_ascii=False, default=str)}"
-                    yield _sse("order_placed", {"order": _tool_result_value(order)})
+                    order_result = _tool_result_value(order)
+                    if (
+                        not isinstance(order_result, dict)
+                        or not isinstance(order_result.get("order_id"), str)
+                        or not isinstance(order_result.get("status"), str)
+                    ):
+                        answer = (
+                            "The order response could not be verified. Check your "
+                            "order history before trying again."
+                        )
+                        await self._record_exchange(graph, config, message, answer)
+                        yield _sse("error", {"message": answer})
+                        yield _sse("done", {})
+                        return
+                    answer = (
+                        f"Order placed. Order ID: {order_result['order_id']}. "
+                        f"Status: {order_result['status']}."
+                    )
+                    yield _sse("order_placed", {"order": order_result})
                     yield _sse("message", {"content": answer})
                     try:
                         await self._record_exchange(graph, config, message, answer)
