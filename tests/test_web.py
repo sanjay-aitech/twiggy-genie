@@ -24,6 +24,7 @@ class WebPageTests(unittest.TestCase):
         stylesheet = self.request("GET", "/static/styles.css")
 
         self.assertEqual(page.status_code, 200, page.text)
+        self.assertNotIn("www-authenticate", page.headers)
         self.assertIn("text/html", page.headers["content-type"])
         self.assertIn('/static/app.js', page.text)
         self.assertIn("Twiggy Genie", page.text)

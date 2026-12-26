@@ -61,4 +61,10 @@ def health_check() -> JSONResponse | dict[str, str]:
     return {"status": "ok", "database": "ok"}
 
 
-app.mount("/", mcp_asgi_app)
+app.add_route(
+    "/mcp",
+    mcp_asgi_app,
+    methods=["GET", "POST", "DELETE"],
+    name="mcp",
+    include_in_schema=False,
+)
