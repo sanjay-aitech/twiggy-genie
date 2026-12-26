@@ -40,4 +40,41 @@ On PostgreSQL, `python -m app.init_db` enables row-level security on every appli
 
 Order totals include item prices only; no delivery fee is added. Cart allergies and an explicit budget are retained as restrictions on the cart, and changing the cart invalidates outstanding confirmations.
 
+## MCP server
+
+The official Python MCP SDK serves Streamable HTTP at `/mcp` in the same FastAPI app. It exposes exactly `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. Every request requires the same bearer token returned by `/api/auth/login` or `/api/eval/token`; MCP has no profile or address editing tools.
+
+Create a test token with:
+
+```powershell
+curl.exe -X POST http://localhost:8000/api/eval/token `
+  -H "Content-Type: application/json" `
+  -d '{"diet":"veg","allergens":[],"city":"Bengaluru","budget":500}'
+```
+
+Connect an MCP client to `http://localhost:8000/mcp` using `Authorization: Bearer <token>`. A Claude Desktop/Cursor `mcp-remote` entry can pass that header (use an environment variable for the token):
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://<render-host>/mcp",
+        "--header",
+        "Authorization:${TWIGGY_AUTH}",
+        "--no-oauth"
+      ],
+      "env": {
+        "TWIGGY_AUTH": "Bearer <test-token>"
+      }
+    }
+  }
+}
+```
+
+On Render, the service hostname is automatically allowlisted through `RENDER_EXTERNAL_HOSTNAME`; add comma-separated hostnames to `MCP_ALLOWED_HOSTS` if using a custom domain. Local MCP Inspector origins are allowed; set comma-separated `MCP_ALLOWED_ORIGINS` values for any other browser-based client origin. The SDK checks host and origin allowlists to prevent DNS rebinding.
+
 Run all tests with `python -m unittest discover -s tests -v`.

@@ -6,3 +6,4 @@
 - Step 4: AI added pure diet, allergen, opening-hours, and budget checks with structured errors and tests against real dataset records.
 - Step 5: AI added guarded restaurant search and menu APIs with city, cuisine, diet, allergen, price, rating and ETA filters; tests verify R001 menu, safety restrictions, closed restaurants and travel ETA.
 - Step 6: AI added the reusable cart/order service, authenticated cart and order APIs, five-minute single-use confirmations, order status simulation, and an additive database migration; tests cover ownership, guardrails, confirmation invalidation, high-value approval, cancellation limits, and status progression.
+- Step 7: AI added the official MCP SDK Streamable HTTP endpoint with exactly eight typed tools, per-request bearer validation against existing tokens, shared catalog/commerce services, and host allowlisting; tests exercise missing/invalid tokens and a valid MCP tool call.

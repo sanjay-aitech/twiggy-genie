@@ -10,21 +10,18 @@ from sqlalchemy.orm import Session
 
 import app.commerce as commerce_service
 from app.commerce import CommerceError
-from app.catalog import (
-    effective_allergens,
-    effective_diet,
-    eta_minutes,
-    restaurant_is_open,
-    straight_line_distance_km,
+from app.catalog_service import (
+    CatalogError,
+    get_menu as catalog_get_menu,
+    search_restaurants as catalog_search_restaurants,
 )
 from app.database import get_database_url, get_engine
-from app.models import Dish, Profile, Restaurant, Token, User
+from app.models import Profile, Restaurant, Token, User
 from app.schemas import (
     AddCartItemRequest,
     CartResponse,
     Credentials,
     EvalTokenRequest,
-    MenuDishResponse,
     MenuResponse,
     OrderResponse,
     PlaceOrderRequest,
@@ -34,7 +31,6 @@ from app.schemas import (
     RestaurantSearchResponse,
     TokenResponse,
 )
-from app.guardrails import check_allergens, check_diet
 from app.security import create_access_token, hash_access_token, hash_password, verify_password
 
 router = APIRouter(prefix="/api")
@@ -250,10 +246,6 @@ def search_restaurants(
     if profile is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Profile not found")
 
-    request_diet = "veg" if veg else diet
-    effective_user_diet = effective_diet(profile.diet, request_diet)
-    restricted_allergens = effective_allergens(profile.allergens, allergens or [])
-
     explicit_cap = next(
         (
             value
@@ -266,88 +258,23 @@ def search_restaurants(
     rating_filter = min_rating if min_rating is not None else rating
     eta_filter = max_eta if max_eta is not None else eta
 
-    latitude = profile.latitude
-    longitude = profile.longitude
-    if (latitude is None or longitude is None) and profile.city:
-        city_center = _city_center(session, profile.city)
-        if city_center:
-            _, latitude, longitude = city_center
-    if latitude is None or longitude is None:
-        latitude, longitude = 0.0, 0.0
-
-    statement = select(Restaurant)
-    if profile.city:
-        statement = statement.where(func.lower(Restaurant.city) == profile.city.casefold())
-    if cuisine:
-        statement = statement.where(func.lower(Restaurant.cuisine) == cuisine.strip().casefold())
-    if rating_filter is not None:
-        statement = statement.where(Restaurant.rating >= rating_filter)
-
-    results: list[RestaurantSearchResponse] = []
-    now = datetime.now(timezone.utc)
-    for restaurant in session.scalars(statement).all():
-        can_order = restaurant_is_open(restaurant.is_open, restaurant.open_hours, now)
-        distance_km = straight_line_distance_km(
-            latitude, longitude, restaurant.lat, restaurant.lng
+    try:
+        return catalog_search_restaurants(
+            session,
+            profile,
+            cuisine=cuisine,
+            diet=diet,
+            veg=veg,
+            max_price=price_cap,
+            min_rating=rating_filter,
+            max_eta=eta_filter,
+            allergens=allergens,
         )
-        dishes = session.scalars(
-            select(Dish).where(Dish.restaurant_id == restaurant.id)
-        ).all()
-
-        safe_dishes = []
-        for dish in dishes:
-            try:
-                check_diet(
-                    dish.id,
-                    effective_user_diet,
-                    dish.veg_type,
-                    dish.jain_friendly,
-                )
-                check_allergens(
-                    dish.id,
-                    dish.allergens,
-                    restricted_allergens,
-                    dish.veg_type,
-                )
-            except ValueError:
-                continue
-            if price_cap is not None and dish.price > price_cap:
-                continue
-            if rating_filter is not None and dish.rating < rating_filter:
-                continue
-            safe_dishes.append(dish)
-
-        if not can_order:
-            longest_prep = max((dish.prep_minutes for dish in safe_dishes), default=0)
-        else:
-            longest_prep = max((dish.prep_minutes for dish in safe_dishes), default=0)
-        restaurant_eta = eta_minutes(longest_prep, distance_km)
-
-        if can_order and not safe_dishes:
-            continue
-        if eta_filter is not None and restaurant_eta > eta_filter:
-            continue
-
-        results.append(
-            RestaurantSearchResponse(
-                id=restaurant.id,
-                name=restaurant.name,
-                city=restaurant.city,
-                cuisine=restaurant.cuisine,
-                rating=restaurant.rating,
-                open_hours=restaurant.open_hours,
-                is_open=can_order,
-                can_order=can_order,
-                eta_minutes=restaurant_eta,
-                price_band=restaurant.price_band,
-                lowest_safe_price=(
-                    min(dish.price for dish in safe_dishes) if safe_dishes else None
-                ),
-            )
-        )
-
-    results.sort(key=lambda item: (not item.can_order, item.eta_minutes, -item.rating, item.id))
-    return results
+    except CatalogError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail=f"{error.code}: {error.message}",
+        ) from error
 
 
 @router.get("/restaurants/{restaurant_id}/menu", response_model=MenuResponse)
@@ -364,22 +291,9 @@ def get_menu(
     max_budget: int | None = Query(default=None, ge=0),
     allergens: list[str] | None = Query(default=None),
 ) -> MenuResponse:
-    restaurant = session.get(Restaurant, restaurant_id)
-    if restaurant is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Restaurant not found")
-
     profile = session.get(Profile, current_user.id)
     if profile is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Profile not found")
-    if profile.city and restaurant.city.casefold() != profile.city.casefold():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Restaurant is outside the user's city",
-        )
-
-    request_diet = "veg" if veg else diet
-    effective_user_diet = effective_diet(profile.diet, request_diet)
-    restricted_allergens = effective_allergens(profile.allergens, allergens or [])
     explicit_cap = next(
         (
             value
@@ -389,73 +303,21 @@ def get_menu(
         None,
     )
     price_cap = explicit_cap if explicit_cap is not None else profile.budget
-
-    latitude = profile.latitude
-    longitude = profile.longitude
-    if (latitude is None or longitude is None) and profile.city:
-        city_center = _city_center(session, profile.city)
-        if city_center:
-            _, latitude, longitude = city_center
-    if latitude is None or longitude is None:
-        latitude, longitude = 0.0, 0.0
-    distance_km = straight_line_distance_km(
-        latitude, longitude, restaurant.lat, restaurant.lng
-    )
-
-    can_order = restaurant_is_open(
-        restaurant.is_open,
-        restaurant.open_hours,
-        datetime.now(timezone.utc),
-    )
-    dishes = session.scalars(
-        select(Dish).where(Dish.restaurant_id == restaurant.id).order_by(Dish.id)
-    ).all()
-    safe_dishes: list[MenuDishResponse] = []
-    for dish in dishes:
-        try:
-            check_diet(
-                dish.id,
-                effective_user_diet,
-                dish.veg_type,
-                dish.jain_friendly,
-            )
-            check_allergens(
-                dish.id,
-                dish.allergens,
-                restricted_allergens,
-                dish.veg_type,
-            )
-        except ValueError:
-            continue
-        if price_cap is not None and dish.price > price_cap:
-            continue
-        safe_dishes.append(
-            MenuDishResponse(
-                id=dish.id,
-                name=dish.name,
-                veg_type=dish.veg_type,
-                jain_friendly=dish.jain_friendly,
-                spice_level=dish.spice_level,
-                allergens=dish.allergens,
-                price=dish.price,
-                prep_minutes=dish.prep_minutes,
-                rating=dish.rating,
-                eta_minutes=eta_minutes(dish.prep_minutes, distance_km),
-            )
+    try:
+        return catalog_get_menu(
+            session,
+            profile,
+            restaurant_id,
+            diet=diet,
+            veg=veg,
+            max_price=price_cap,
+            allergens=allergens,
         )
-
-    return MenuResponse(
-        restaurant_id=restaurant.id,
-        name=restaurant.name,
-        city=restaurant.city,
-        cuisine=restaurant.cuisine,
-        rating=restaurant.rating,
-        open_hours=restaurant.open_hours,
-        is_open=can_order,
-        can_order=can_order,
-        distance_km=round(distance_km, 3),
-        dishes=safe_dishes,
-    )
+    except CatalogError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail=f"{error.code}: {error.message}",
+        ) from error
 
 
 def _commerce_http_error(error: CommerceError) -> HTTPException:

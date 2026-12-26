@@ -1,5 +1,7 @@
 import logging
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -8,9 +10,18 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import router as api_router
 from app.database import get_engine
+from app.mcp_server import mcp, mcp_asgi_app
 
 logger = logging.getLogger(__name__)
-app = FastAPI(title="Twiggy Genie")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
 app.include_router(api_router)
 
 
@@ -37,3 +48,6 @@ def health_check() -> JSONResponse | dict[str, str]:
         )
 
     return {"status": "ok", "database": "ok"}
+
+
+app.mount("/", mcp_asgi_app)
