@@ -34,6 +34,13 @@ ORDER_STATUSES = (
     "OUT_FOR_DELIVERY",
     "DELIVERED",
 )
+ORDER_STATUS_OFFSETS = (
+    timedelta(seconds=0),
+    timedelta(seconds=30),
+    timedelta(seconds=60),
+    timedelta(seconds=120),
+    timedelta(seconds=180),
+)
 
 
 class CommerceError(ValueError):
@@ -534,7 +541,14 @@ def place_order(
     cart.updated_at = current
     session.add(order)
     session.flush()
-    session.add(OrderEvent(order_id=order.id, status="PLACED", details="Order placed."))
+    session.add(
+        OrderEvent(
+            order_id=order.id,
+            status="PLACED",
+            details="Order placed.",
+            created_at=current,
+        )
+    )
     session.commit()
     return _order_response(session, order, profile)
 
@@ -557,12 +571,57 @@ def _order_response(session: Session, order: Order, profile: Profile) -> dict[st
     }
 
 
+def _sync_order_status(session: Session, order: Order, current: datetime) -> bool:
+    if order.status in {"CANCELLED", "DELIVERED"}:
+        return False
+
+    try:
+        current_index = ORDER_STATUSES.index(order.status)
+    except ValueError as error:
+        raise CommerceError(
+            "INVALID_ORDER_STATUS",
+            f"Order has an unknown status: {order.status}.",
+            409,
+        ) from error
+
+    placed_at = _utc(order.created_at)
+    elapsed = current - placed_at
+    target_index = max(
+        index
+        for index, offset in enumerate(ORDER_STATUS_OFFSETS)
+        if elapsed >= offset
+    )
+    if target_index <= current_index:
+        return False
+
+    for index in range(current_index + 1, target_index + 1):
+        status = ORDER_STATUSES[index]
+        session.add(
+            OrderEvent(
+                order_id=order.id,
+                status=status,
+                details=(
+                    "Automatically advanced "
+                    f"{int(ORDER_STATUS_OFFSETS[index].total_seconds())} seconds after placement."
+                ),
+                created_at=placed_at + ORDER_STATUS_OFFSETS[index],
+            )
+        )
+    order.status = ORDER_STATUSES[target_index]
+    order.updated_at = current
+    return True
+
+
 def track_order(
     session: Session,
     user_id: uuid.UUID,
     order_id: str,
+    now: datetime | None = None,
 ) -> dict[str, object]:
-    order = _owned_order(session, user_id, order_id)
+    current = _now(now)
+    order = _owned_order(session, user_id, order_id, lock=True)
+    if _sync_order_status(session, order, current):
+        session.commit()
     return _order_response(session, order, _profile(session, user_id))
 
 
@@ -573,7 +632,9 @@ def cancel_order(
     now: datetime | None = None,
 ) -> dict[str, object]:
     current = _now(now)
-    order = _owned_order(session, user_id, order_id)
+    order = _owned_order(session, user_id, order_id, lock=True)
+    if _sync_order_status(session, order, current):
+        session.commit()
     if order.status in {"OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"}:
         raise CommerceError(
             "ORDER_NOT_CANCELLABLE",
@@ -582,41 +643,32 @@ def cancel_order(
         )
     order.status = "CANCELLED"
     order.updated_at = current
-    session.add(OrderEvent(order_id=order.id, status="CANCELLED", details="Order cancelled."))
-    session.commit()
-    return _order_response(session, order, _profile(session, user_id))
-
-
-def advance_order(
-    session: Session,
-    user_id: uuid.UUID,
-    order_id: str,
-    now: datetime | None = None,
-) -> dict[str, object]:
-    current = _now(now)
-    order = _owned_order(session, user_id, order_id)
-    if order.status in {"CANCELLED", "DELIVERED"}:
-        raise CommerceError(
-            "ORDER_NOT_ADVANCEABLE",
-            f"Order in status {order.status} cannot be advanced.",
-            409,
-        )
-    next_status = ORDER_STATUSES[ORDER_STATUSES.index(order.status) + 1]
-    order.status = next_status
-    order.updated_at = current
     session.add(
-        OrderEvent(order_id=order.id, status=next_status, details="Status simulator update.")
+        OrderEvent(
+            order_id=order.id,
+            status="CANCELLED",
+            details="Order cancelled.",
+            created_at=current,
+        )
     )
     session.commit()
     return _order_response(session, order, _profile(session, user_id))
 
 
-def _owned_order(session: Session, user_id: uuid.UUID, order_id: str) -> Order:
+def _owned_order(
+    session: Session,
+    user_id: uuid.UUID,
+    order_id: str,
+    lock: bool = False,
+) -> Order:
     try:
         parsed_id = uuid.UUID(order_id)
     except (ValueError, AttributeError) as error:
         raise CommerceError("ORDER_NOT_FOUND", "Order was not found.", 404) from error
-    order = session.get(Order, parsed_id)
-    if order is None or order.user_id != user_id:
+    statement = select(Order).where(Order.id == parsed_id, Order.user_id == user_id)
+    if lock:
+        statement = statement.with_for_update()
+    order = session.scalar(statement)
+    if order is None:
         raise CommerceError("ORDER_NOT_FOUND", "Order was not found.", 404)
     return order

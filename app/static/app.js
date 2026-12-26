@@ -552,12 +552,6 @@
     refresh.addEventListener("click", refreshActiveOrder);
     buttons.append(refresh);
     if (!["OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"].includes(order.status)) {
-      const advance = document.createElement("button");
-      advance.type = "button";
-      advance.className = "button button-primary";
-      advance.textContent = "Simulate update";
-      advance.addEventListener("click", () => advanceOrder(order.order_id));
-      buttons.append(advance);
       const cancel = document.createElement("button");
       cancel.type = "button";
       cancel.className = "button button-outline";
@@ -579,17 +573,6 @@
       }
     } catch (error) {
       showToast(`Could not refresh order status: ${error.message}`);
-    }
-  }
-
-  async function advanceOrder(orderId) {
-    try {
-      const order = await api(`/api/orders/${encodeURIComponent(orderId)}/advance`, { method: "POST" });
-      renderOrder(order);
-      showToast(`Order status: ${order.status.replaceAll("_", " ")}.`);
-      await refreshActiveOrder();
-    } catch (error) {
-      showToast(error.message);
     }
   }
 
@@ -621,7 +604,7 @@
       refreshCart();
       refreshActiveOrder();
     }
-  }, 8000);
+  }, 10000);
 
   if (currentToken()) {
     displayAuthenticated();

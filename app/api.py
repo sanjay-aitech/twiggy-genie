@@ -419,17 +419,3 @@ def cancel_existing_order(
         )
     except CommerceError as error:
         raise _commerce_http_error(error) from error
-
-
-@router.post("/orders/{order_id}/advance", response_model=OrderResponse)
-def advance_existing_order(
-    order_id: str,
-    current_user: Annotated[User, Depends(get_current_user)],
-    session: Annotated[Session, Depends(get_db)],
-) -> OrderResponse:
-    try:
-        return OrderResponse.model_validate(
-            commerce_service.advance_order(session, current_user.id, order_id)
-        )
-    except CommerceError as error:
-        raise _commerce_http_error(error) from error

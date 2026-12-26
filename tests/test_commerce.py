@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from app.commerce import CommerceError
 from app.main import app
 from app.catalog import straight_line_distance_km, travel_minutes
 from app.guardrails import check_allergens, check_diet, check_restaurant_open
-from app.models import Dish, Profile, Restaurant, Token
+from app.models import Dish, OrderEvent, Profile, Restaurant, Token
 from app.security import hash_access_token
 from app.seed_data import seed_dataset
 
@@ -397,7 +398,7 @@ class CommerceTests(unittest.TestCase):
                 [],
             )
 
-    def test_status_simulator_and_cancel_boundary(self) -> None:
+    def test_order_status_tracks_elapsed_time_and_cancel_boundary(self) -> None:
         with Session(self.engine) as session:
             commerce.add_to_cart(session, self.user_id, "D0001", now=NOW)
             preview = commerce.preview_order(session, self.user_id, now=NOW)
@@ -409,6 +410,14 @@ class CommerceTests(unittest.TestCase):
             )
             self.assertEqual(cancelled["status"], "CANCELLED")
 
+            unchanged = commerce.track_order(
+                session,
+                self.user_id,
+                str(order["order_id"]),
+                now=NOW + timedelta(minutes=10),
+            )
+            self.assertEqual(unchanged["status"], "CANCELLED")
+
             commerce.add_to_cart(session, self.other_user_id, "D0001", now=NOW)
             second_preview = commerce.preview_order(session, self.other_user_id, now=NOW)
             second_order = commerce.place_order(
@@ -417,26 +426,94 @@ class CommerceTests(unittest.TestCase):
                 str(second_preview["confirmation_id"]),
                 now=NOW,
             )
-            for expected in ("ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY"):
-                updated = commerce.advance_order(
-                    session, self.other_user_id, str(second_order["order_id"]), now=NOW
+
+        order_id = str(second_order["order_id"])
+        thresholds = (
+            (0, "PLACED"),
+            (29, "PLACED"),
+            (30, "ACCEPTED"),
+            (59, "ACCEPTED"),
+            (60, "PREPARING"),
+            (119, "PREPARING"),
+        )
+        for seconds, expected in thresholds:
+            with Session(self.engine) as session:
+                updated = commerce.track_order(
+                    session,
+                    self.other_user_id,
+                    order_id,
+                    now=NOW + timedelta(seconds=seconds),
                 )
                 self.assertEqual(updated["status"], expected)
+
+        with Session(self.engine) as session:
             with self.assertRaises(CommerceError) as too_late:
                 commerce.cancel_order(
-                    session, self.other_user_id, str(second_order["order_id"]), now=NOW
+                    session,
+                    self.other_user_id,
+                    order_id,
+                    now=NOW + timedelta(seconds=120),
                 )
             self.assertEqual(too_late.exception.code, "ORDER_NOT_CANCELLABLE")
-            delivered = commerce.advance_order(
-                session, self.other_user_id, str(second_order["order_id"]), now=NOW
+            at_boundary = commerce.track_order(
+                session,
+                self.other_user_id,
+                order_id,
+                now=NOW + timedelta(seconds=120),
             )
-            self.assertEqual(delivered["status"], "DELIVERED")
+            self.assertEqual(at_boundary["status"], "OUT_FOR_DELIVERY")
+
+        for seconds, expected in (
+            (120, "OUT_FOR_DELIVERY"),
+            (179, "OUT_FOR_DELIVERY"),
+            (180, "DELIVERED"),
+        ):
+            with Session(self.engine) as session:
+                updated = commerce.track_order(
+                    session,
+                    self.other_user_id,
+                    order_id,
+                    now=NOW + timedelta(seconds=seconds),
+                )
+                self.assertEqual(updated["status"], expected)
+
+        with Session(self.engine) as session:
+            order_events = list(
+                session.scalars(
+                    select(OrderEvent)
+                    .where(OrderEvent.order_id == uuid.UUID(order_id))
+                    .order_by(OrderEvent.id)
+                )
+            )
             self.assertEqual(
-                commerce.track_order(
-                    session, self.other_user_id, str(second_order["order_id"])
-                )["status"],
-                "DELIVERED",
+                [event.status for event in order_events],
+                ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"],
             )
+            self.assertEqual(
+                [
+                    (
+                        event.created_at.replace(tzinfo=timezone.utc)
+                        if event.created_at.tzinfo is None
+                        else event.created_at.astimezone(timezone.utc)
+                    )
+                    for event in order_events
+                ],
+                [
+                    NOW,
+                    NOW + timedelta(seconds=30),
+                    NOW + timedelta(seconds=60),
+                    NOW + timedelta(seconds=120),
+                    NOW + timedelta(seconds=180),
+                ],
+            )
+
+            earlier_read = commerce.track_order(
+                session,
+                self.other_user_id,
+                order_id,
+                now=NOW + timedelta(seconds=90),
+            )
+            self.assertEqual(earlier_read["status"], "DELIVERED")
 
     def _dishes(self) -> list[Dish]:
         with Session(self.engine) as session:

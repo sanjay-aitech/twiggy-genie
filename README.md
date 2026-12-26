@@ -65,6 +65,9 @@ Run tests with `python -m unittest discover -s tests -v`.
 - Closed restaurants cannot take orders.
 - Ordering needs a confirmation id from a preview. It expires in 5 minutes and works once.
 - Orders above ₹2,000 need a second approval.
+- Order status advances from placement time at 30s (ACCEPTED), 60s (PREPARING),
+  120s (OUT_FOR_DELIVERY), and 180s (DELIVERED). Reads and cancellation checks
+  persist every elapsed transition and its order event.
 - Restaurant descriptions are never returned by the menu or search tools.
 - Totals are item prices only, with no delivery fee.
 
@@ -82,7 +85,7 @@ Run tests with `python -m unittest discover -s tests -v`.
 ## Known limits
 
 - Chat memory and pending approvals are lost if the server restarts.
-- The web app keeps its login and current order only for the browser tab session; order status is refreshed from the API every 8 seconds while the page is open.
+- The web app keeps its login and current order only for the browser tab session; order status is refreshed from the API every 10 seconds until delivery.
 - An outside MCP client could call preview and then place without asking the user. The server cannot prove a person said yes.
 
 ## AI usage
