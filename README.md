@@ -2,7 +2,9 @@
 
 Order food from any AI assistant over MCP, with diet, allergen and budget rules enforced in code.
 
-**Live app:** https://YOUR-APP.onrender.com ([health](https://YOUR-APP.onrender.com/health) · [API docs](https://YOUR-APP.onrender.com/docs))
+**Live app:** https://twiggy-genie-1nbz.onrender.com
+([health](https://twiggy-genie-1nbz.onrender.com/health) ·
+ [API docs](https://twiggy-genie-1nbz.onrender.com/docs))
 **MCP endpoint:** `https://YOUR-APP.onrender.com/mcp`
 
 Built with Python, FastAPI, PostgreSQL (Supabase), the MCP Python SDK, LangGraph and Gemini. Development started on 25 December 2026.
@@ -13,7 +15,7 @@ Run in PowerShell:
 
 ```powershell
 $body = @{diet="veg"; allergens=@("peanuts"); city="Chennai"; budget=500} | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri https://YOUR-APP.onrender.com/api/eval/token -ContentType "application/json" -Body $body
+Invoke-RestMethod -Method Post -Uri https://twiggy-genie-1nbz.onrender.com/api/eval/token -ContentType "application/json" -Body $body
 ```
 
 Each call creates a fresh test user. `diet` can be `veg`, `jain`, `eggetarian` or `nonveg`.
@@ -27,7 +29,7 @@ Add this to your Claude Desktop or Cursor MCP settings, with your token:
   "mcpServers": {
     "twiggy-genie": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://YOUR-APP.onrender.com/mcp",
+      "args": ["-y", "mcp-remote", "https://twiggy-genie-1nbz.onrender.com/mcp",
                "--header", "Authorization:${TWIGGY_AUTH}"],
       "env": { "TWIGGY_AUTH": "Bearer YOUR_TOKEN" }
     }
@@ -44,6 +46,8 @@ Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_or
 3. `python -m app.init_db`
 4. `python -m app.seed_data`
 5. `uvicorn app.main:app --reload`
+
+Open `http://127.0.0.1:8000/` for the responsive Genie web app. The page is served by the same FastAPI process as `/api`, `/mcp`, and `/health`; browser profile setup can use device location or manually entered coordinates.
 
 | Variable | What it is |
 | --- | --- |
@@ -72,12 +76,13 @@ Run tests with `python -m unittest discover -s tests -v`.
 | Search, menus, cart, orders, status simulator | Done |
 | MCP server | Done |
 | Genie chat API | Built, tested with a fake model |
-| Web chat page | Not yet |
+| Web chat page | Done: responsive sign-up/login, profile, streaming chat and tool trace, live cart, guarded preview approval, and order-status tracking |
 | Evals on sample intents | Not yet |
 
 ## Known limits
 
 - Chat memory and pending approvals are lost if the server restarts.
+- The web app keeps its login and current order only for the browser tab session; order status is refreshed from the API every 8 seconds while the page is open.
 - An outside MCP client could call preview and then place without asking the user. The server cannot prove a person said yes.
 
 ## AI usage
