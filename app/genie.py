@@ -29,6 +29,12 @@ to. Otherwise search using the user's request and profile defaults. Add every
 allergy or budget restriction stated in chat to the relevant tool call; later
 requests may add restrictions but must never remove earlier ones.
 
+For an order request, do not stop after searching: inspect relevant menus, add
+the requested dish and quantity, and show a preview. The cuisine filter is for
+the restaurant's cuisine, not a dish name. Offer alternatives only when no
+matching safe dish is available. Never silently substitute a different dish:
+if a named dish has no safe match in the user's city, say so and ask before
+switching. Never call place_order yourself.
 Use add_to_cart with action=set_quantity or action=remove for cart edits. For a
 swap, remove the old item and add the replacement. Before ordering, call
 preview_order and show its exact items, address, ETA, total, and confirmation
@@ -36,6 +42,56 @@ status. Ask the user to reply yes to that preview. Never say an order was
 placed: only the application can place it after a later explicit approval.
 For totals above ₹2,000, explain that a separate second yes is required.
 """
+
+_VAGUE_REQUEST_WORDS = frozenset(
+    {
+        "a",
+        "about",
+        "again",
+        "anything",
+        "can",
+        "choose",
+        "delicious",
+        "find",
+        "food",
+        "get",
+        "good",
+        "great",
+        "i",
+        "like",
+        "meal",
+        "me",
+        "nice",
+        "of",
+        "one",
+        "order",
+        "pick",
+        "please",
+        "recommend",
+        "some",
+        "something",
+        "suggest",
+        "tasty",
+        "the",
+        "to",
+        "want",
+        "would",
+        "you",
+    }
+)
+_REFERENTIAL_REQUEST = re.compile(r"\b(?:it|that|same|another|again)\b", re.IGNORECASE)
+
+
+def _needs_food_clarification(message: str) -> bool:
+    if _REFERENTIAL_REQUEST.search(message):
+        return False
+    words = {
+        word
+        for word in re.findall(r"[a-z]+|₹?\d+", message.casefold())
+        if word not in _VAGUE_REQUEST_WORDS and not word.lstrip("₹").isdigit()
+    }
+    return not words
+
 
 _YES = frozenset(
     {
@@ -431,6 +487,15 @@ class GenieAgent:
                 graph, order_tool, config = await self._setup(
                     user_id, chat_id, access_token, key
                 )
+                state = await graph.aget_state(config)
+                previous_messages = state.values.get("messages", [])
+                if not previous_messages and _needs_food_clarification(message):
+                    question = "What kind of food would you like?"
+                    await self._record_exchange(graph, config, message, question)
+                    yield _sse("message", {"content": question})
+                    yield _sse("done", {})
+                    return
+
                 pending = self.pending.get(key)
                 if pending is not None and _is_yes(message):
                     if pending.stage == "preview" and pending.requires_extra_confirmation:

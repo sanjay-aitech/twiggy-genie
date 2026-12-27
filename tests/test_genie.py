@@ -538,6 +538,67 @@ class GenieAgentTests(unittest.TestCase):
 
         asyncio.run(run_test())
 
+    def test_vague_first_request_gets_a_question_without_calling_the_model(self) -> None:
+        async def run_test() -> None:
+            calls: list[dict[str, Any]] = []
+            model = FakeToolModel(
+                responses=[AIMessage(content="This response must not be used.")]
+            )
+            agent = self.make_agent(model, calls)
+
+            events = await collect(
+                agent.stream(uuid4(), "vague-thread", "Something nice", "token")
+            )
+
+            self.assertIn("What kind of food would you like?", events)
+            self.assertNotIn("event: tool_call", events)
+            self.assertEqual(calls, [])
+            self.assertEqual(getattr(model, "seen_messages", []), [])
+
+        asyncio.run(run_test())
+
+    def test_food_preference_is_not_treated_as_an_ambiguous_request(self) -> None:
+        async def run_test() -> None:
+            calls: list[dict[str, Any]] = []
+            model = FakeToolModel(responses=[AIMessage(content="I will look for spicy food.")])
+            agent = self.make_agent(model, calls)
+
+            events = await collect(
+                agent.stream(
+                    uuid4(),
+                    "specific-thread",
+                    "Something spicy under 300",
+                    "token",
+                )
+            )
+
+            self.assertIn("I will look for spicy food.", events)
+            self.assertTrue(getattr(model, "seen_messages", []))
+
+        asyncio.run(run_test())
+
+    def test_vague_request_after_chat_context_reaches_the_model(self) -> None:
+        async def run_test() -> None:
+            calls: list[dict[str, Any]] = []
+            model = FakeToolModel(
+                responses=[AIMessage(content="I can help with that.")]
+            )
+            agent = self.make_agent(model, calls)
+            user_id = uuid4()
+
+            first = await collect(
+                agent.stream(user_id, "context-thread", "Something nice", "token")
+            )
+            second = await collect(
+                agent.stream(user_id, "context-thread", "Something nice", "token")
+            )
+
+            self.assertIn("What kind of food would you like?", first)
+            self.assertIn("I can help with that.", second)
+            self.assertEqual(len(getattr(model, "seen_messages", [])), 1)
+
+        asyncio.run(run_test())
+
 
 class ChatApiTests(unittest.TestCase):
     def setUp(self) -> None:
