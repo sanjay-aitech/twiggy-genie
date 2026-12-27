@@ -1,0 +1,10 @@
+{
+  "created_at_utc": "2026-12-27T06:20:44.580827+00:00",
+  "fixed_clock_utc": "2026-12-27T06:30:00+00:00",
+  "input_usd_per_million_tokens": 0.1,
+  "intent_count": 40,
+  "intents_sha256": "9135aee90a94cc974c912253203610d96d07e3c94f9afa4b1b42bd012df0a2bc",
+  "model": "gemini-3.5-flash-lite",
+  "output_usd_per_million_tokens": 0.4,
+  "pricing_basis": "configured standard Gemini token rates; excludes discounts and failed calls"
+}

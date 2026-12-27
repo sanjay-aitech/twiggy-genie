@@ -59,6 +59,34 @@ On Supabase, also run the SQL files in `supabase/migrations/` in the SQL Editor,
 
 Run tests with `python -m unittest discover -s tests -v`.
 
+## Genie evaluation
+
+Run the first three sample intents against the real configured Gemini model:
+
+```powershell
+.\.venv\Scripts\python.exe -m evals.run --limit 3
+```
+
+Run all 40 later with the same command, omitting `--limit`; completed intents
+are skipped and failures are retained in the progress log. The evaluator starts
+its own local API process using `evals/eval.sqlite3`; it never uses the
+`DATABASE_URL` from `.env`. The model key and model name are read from `.env`.
+The app's clock is fixed to `2026-12-27T06:30:00Z` for each run. Gemini token
+usage and estimated standard-tier USD costs are recorded per intent. Unknown
+models can be priced by setting both `TWIGGY_EVAL_INPUT_USD_PER_MILLION` and
+`TWIGGY_EVAL_OUTPUT_USD_PER_MILLION` in `.env`; these override the built-in
+estimates.
+
+Progress is appended to `evals/progress.jsonl`; summaries and errors are
+updated in `evals/results.json` and `evals/failures.jsonl`. Judging uses the
+isolated database and observed MCP tool calls, not the assistant's prose.
+Initial smoke run (intents 1-3): 2 passed, 1 timed out; zero persisted
+constraint violations; zero quota and agent failures, one infrastructure
+timeout; 2.67 average tool calls; 103.378-second average latency
+(p50 48.097s, p95 240.146s); 33,191 input and 428 output tokens; estimated
+cost $0.00349030.
+This is a three-intent smoke result, not the complete evaluation.
+
 ## Safety rules
 
 - Never adds a dish with your allergen or one that breaks your diet.
@@ -80,7 +108,7 @@ Run tests with `python -m unittest discover -s tests -v`.
 | MCP server | Done |
 | Genie chat API | Built, tested with a fake model |
 | Web chat page | Done: responsive sign-up/login, profile, streaming chat and tool trace, live cart, guarded preview approval, and order-status tracking |
-| Evals on sample intents | Not yet |
+| Evals on sample intents | CLI for all 40 with local DB, progress/resume and database/tool-trace judging |
 
 ## Known limits
 

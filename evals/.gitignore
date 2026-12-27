@@ -1,0 +1,4 @@
+__pycache__/
+.run.lock
+eval.sqlite3*
+*.tmp

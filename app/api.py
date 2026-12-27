@@ -1,9 +1,11 @@
 from collections.abc import Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from app.clock import utc_now
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -56,7 +58,7 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    now = datetime.now(timezone.utc)
+    now = utc_now()
     statement = (
         select(User)
         .join(Token, Token.user_id == User.id)
@@ -82,7 +84,7 @@ def _issue_token(session: Session, user: User) -> str:
         Token(
             user_id=user.id,
             token_hash=hash_access_token(raw_token),
-            expires_at=datetime.now(timezone.utc) + TOKEN_LIFETIME,
+            expires_at=utc_now() + TOKEN_LIFETIME,
         )
     )
     return raw_token

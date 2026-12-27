@@ -96,6 +96,7 @@ def _make_model() -> ChatGoogleGenerativeAI:
         model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
         api_key=api_key,
         temperature=0.2,
+        max_retries=5,
     )
 
 
@@ -293,6 +294,22 @@ def _tool_error_message(output: Any) -> str | None:
     if isinstance(output, dict) and output.get("status") == "error":
         return str(output.get("message") or "MCP rejected the order request.")
     return None
+
+
+def _exception_causes(error: BaseException) -> list[str]:
+    status = getattr(error, "status_code", None)
+    if status is None:
+        response = getattr(error, "response", None)
+        status = getattr(response, "status_code", None)
+    label = type(error).__name__
+    if status is not None:
+        label = f"{label}({status})"
+    causes = [label]
+    nested = getattr(error, "exceptions", ())
+    for cause in nested:
+        if isinstance(cause, BaseException):
+            causes.extend(_exception_causes(cause))
+    return list(dict.fromkeys(causes))
 
 
 class _ChatRestrictions:
@@ -539,7 +556,13 @@ class GenieAgent:
                                     preview=preview,
                                 )
                                 yield _sse("preview", preview)
-                        yield _sse("tool_result", {"name": name})
+                        yield _sse(
+                            "tool_result",
+                            {
+                                "name": name,
+                                "success": _tool_error_message(output) is None,
+                            },
+                        )
                     elif event_type == "on_chat_model_stream":
                         text = _text_content(data.get("chunk"))
                         if text:
@@ -554,9 +577,22 @@ class GenieAgent:
                             text = _text_content(data.get("output"))
                             if text:
                                 yield _sse("message", {"content": text})
+                        output = data.get("output")
+                        usage = getattr(output, "usage_metadata", None)
+                        if isinstance(usage, Mapping):
+                            input_tokens = usage.get("input_tokens")
+                            output_tokens = usage.get("output_tokens")
+                            if isinstance(input_tokens, int) and isinstance(output_tokens, int):
+                                yield _sse(
+                                    "model_usage",
+                                    {
+                                        "input_tokens": input_tokens,
+                                        "output_tokens": output_tokens,
+                                    },
+                                )
 
                 yield _sse("done", {})
-            except Exception:
+            except Exception as error:
                 logger.exception("Genie chat failed for user %s and chat %s", user_id, chat_id)
                 yield _sse(
                     "error",
@@ -564,7 +600,14 @@ class GenieAgent:
                         "message": (
                             "Genie could not complete this turn. Check the Gemini "
                             "configuration and MCP service, then try again."
-                        )
+                        ),
+                        "error_type": type(error).__name__,
+                        "error_causes": _exception_causes(error),
+                        "error_status": getattr(
+                            error,
+                            "status_code",
+                            getattr(error, "code", None),
+                        ),
                     },
                 )
 

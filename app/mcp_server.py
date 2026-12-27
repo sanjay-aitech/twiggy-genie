@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import Headers
 from starlette.responses import JSONResponse
 
+from app.clock import utc_now
 from app.catalog_service import (
     get_menu as service_get_menu,
     search_restaurants as service_search_restaurants,
@@ -65,7 +66,7 @@ def resolve_user_id(access_token: str) -> UUID | None:
     if expires_at is not None:
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=timezone.utc)
-        if expires_at <= datetime.now(timezone.utc):
+        if expires_at <= utc_now():
             return None
     return row.id
 

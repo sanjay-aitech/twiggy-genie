@@ -1,8 +1,9 @@
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.clock import utc_now
 from app.catalog import (
     effective_allergens,
     effective_diet,
@@ -72,7 +73,7 @@ def search_restaurants(
         statement = statement.where(Restaurant.rating >= min_rating)
 
     results: list[RestaurantSearchResponse] = []
-    clock = now or datetime.now(timezone.utc)
+    clock = now or utc_now()
     for restaurant in session.scalars(statement).all():
         can_order = restaurant_is_open(
             restaurant.is_open,
@@ -174,7 +175,7 @@ def get_menu(
     can_order = restaurant_is_open(
         restaurant.is_open,
         restaurant.open_hours,
-        now or datetime.now(timezone.utc),
+        now or utc_now(),
     )
     dishes = session.scalars(
         select(Dish)

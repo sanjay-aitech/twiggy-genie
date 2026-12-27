@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.clock import utc_now
 from app.catalog import effective_allergens, eta_minutes, straight_line_distance_km
 from app.guardrails import (
     EXTRA_CONFIRMATION_LIMIT,
@@ -52,7 +53,7 @@ class CommerceError(ValueError):
 
 
 def _now(value: datetime | None = None) -> datetime:
-    current = value or datetime.now(timezone.utc)
+    current = value or utc_now()
     if current.tzinfo is None or current.utcoffset() is None:
         raise CommerceError("INVALID_TIME", "The operation clock must be timezone-aware.")
     return current.astimezone(timezone.utc)
